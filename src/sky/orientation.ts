@@ -57,6 +57,38 @@ export function cameraDirection(R: Mat3): Horizontal {
   return horizontalFromEnu(mul(R, { x: 0, y: 0, z: -1 }));
 }
 
+/** Corregeix els eixos de la càmera sencera, conservant els angles entre estels.
+ * Primer es gira cap al nord, es corregeix l'altura i es recupera el rumb corregit.
+ */
+export function alignCamera(R: Mat3, daz: number, dalt: number): Mat3 {
+  if (!daz && !dalt) return R;
+  const az = cameraDirection(R).az;
+  const toNorth = rotationFromEuler(az, 0, 0);
+  const fromNorth = rotationFromEuler(daz - az, -dalt, 0);
+  const result = [...R] as Mat3;
+  for (let i = 0; i < 3; i++) {
+    const v = mul(fromNorth, mul(toNorth, { x: R[i], y: R[i + 3], z: R[i + 6] }));
+    result[i] = v.x;
+    result[i + 3] = v.y;
+    result[i + 6] = v.z;
+  }
+  return result;
+}
+
+/** Projector per a milers de punts. Calcula el gir de pantalla una sola vegada
+ * i descarta els punts exteriors abans de fer la divisió en perspectiva. */
+export function pointProjector(R: Mat3, angle: number, focal: number, w: number, h: number) {
+  const c = Math.cos(angle * D), s = Math.sin(angle * D);
+  return (v: Vec3) => {
+    const d = mulT(R, v);
+    if (d.z >= -1e-6) return null;
+    const dx = focal * (d.x * c - d.y * s);
+    const dy = focal * (d.x * s + d.y * c);
+    if (Math.abs(dx) > -d.z * w / 2 || Math.abs(dy) > -d.z * h / 2) return null;
+    return { x: w / 2 + dx / -d.z, y: h / 2 - dy / -d.z };
+  };
+}
+
 export interface Projection {
   /** L'objectiu és dins del camp de visió de la pantalla */
   onScreen: boolean;

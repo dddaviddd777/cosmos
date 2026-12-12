@@ -65,6 +65,11 @@ export interface BodyInfo {
   constel?: Constel;
 }
 
+/** El visor també accepta estrelles sense fitxa enciclopèdica. */
+export type SkyTarget = Pick<BodyInfo, 'id' | 'name' | 'kind' | 'color' | 'parent' | 'body' | 'constel'> & {
+  sky?: Pick<FixedSky, 'ra' | 'dec' | 'mag' | 'constellation' | 'eye'>;
+};
+
 export type SceneBody = BodyInfo & { body: Body };
 
 const f = (label: string, value: string): Fact => ({ label, value });
@@ -335,7 +340,7 @@ export const wikipediaUrl = (b: BodyInfo, lang: 'ca' | 'en' = 'ca'): string => {
 /**
  * Nom amb article, per a frases: «el Sol», «la Lluna», «el cometa Halley», «Mart» (els planetes no en porten).
  */
-export function withArticle(b: BodyInfo): string {
+export function withArticle(b: SkyTarget): string {
   if (b.id === 'sun') return 'el Sol';
   if (b.id === 'moon') return 'la Lluna';
   if (b.id === 'earth') return 'la Terra';
@@ -353,7 +358,7 @@ export const isFeminine = (b: BodyInfo): boolean =>
 export const findVerb = (b: BodyInfo): string => (isFeminine(b) ? 'Troba-la' : 'Troba’l');
 
 /** «a» + nom amb les contraccions del català: «al Sol», «a la Lluna», «a Mart». */
-export function toBody(b: BodyInfo): string {
+export function toBody(b: SkyTarget): string {
   const n = withArticle(b);
   return n.startsWith('el ') ? `al ${n.slice(3)}` : `a ${n}`;
 }

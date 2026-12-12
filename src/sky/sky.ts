@@ -6,7 +6,7 @@ import {
   AstroTime, Body, C_AUDAY, EquatorFromVector, HelioVector, Horizon, Illumination, Observer,
   RotateVector, Rotation_ECL_EQJ, Rotation_EQJ_EQD, Vector,
 } from 'astronomy-engine';
-import { bodyById, toBody, type BodyInfo } from '../astro/bodies';
+import { bodyById, toBody, type SkyTarget } from '../astro/bodies';
 import { skyPosition } from '../astro/engine';
 import { SMALL_BODIES, smallBodyPosition } from '../astro/kepler';
 import { MILKY_WAY_ID, milkyWayBest } from './milkyway';
@@ -30,19 +30,19 @@ const ECL_TO_EQJ = Rotation_ECL_EQJ();
 export const observerOf = (p: Place) => new Observer(p.lat, p.lon, 0);
 
 /** Coordenades fixes (J2000) dels objectes que no es mouen al cel: estrelles, galàxies i constel·lacions */
-export function fixedRaDec(b: BodyInfo): { ra: number; dec: number } | undefined {
+export function fixedRaDec(b: SkyTarget): { ra: number; dec: number } | undefined {
   return b.sky ?? b.constel;
 }
 
 /** Cos que realment s'ha de buscar: les llunes sense efemèride es busquen al costat del seu planeta. */
-export function skyTargetOf(b: BodyInfo): BodyInfo {
+export function skyTargetOf(b: SkyTarget): SkyTarget {
   if (b.body || SMALL_BODIES[b.id] || fixedRaDec(b)) return b;
   const parent = b.parent ? bodyById(b.parent) : undefined;
   return parent ?? b;
 }
 
 /** Azimut i altitud d'un cos del catàleg (null si no se'n pot calcular la posició). */
-export function horizontalOf(b: BodyInfo, date: Date, place: Place): Horizontal | null {
+export function horizontalOf(b: SkyTarget, date: Date, place: Place): Horizontal | null {
   const target = skyTargetOf(b);
   const obs = observerOf(place);
   // La Via Làctia no és un punt: es busca la part més brillant que hi hagi al cel en aquell moment
@@ -99,13 +99,13 @@ function horizon(date: Date, obs: Observer, ra: number, dec: number): Horizontal
  * Altura màxima que arriba a tenir un objecte fix des d'un lloc (graus, sense refracció).
  * Negativa: des d'allà no surt mai. Undefined si no és un objecte fix.
  */
-export function maxAltitude(b: BodyInfo, place: Place): number | undefined {
+export function maxAltitude(b: SkyTarget, place: Place): number | undefined {
   const fixed = fixedRaDec(b);
   return fixed ? 90 - Math.abs(place.lat - fixed.dec) : undefined;
 }
 
 /** No es pon mai (sempre per sobre de l'horitzó) */
-export function isCircumpolar(b: BodyInfo, place: Place): boolean {
+export function isCircumpolar(b: SkyTarget, place: Place): boolean {
   const fixed = fixedRaDec(b);
   return !!fixed && Math.abs(place.lat) + Math.abs(fixed.dec) > 90 && Math.sign(place.lat) === Math.sign(fixed.dec);
 }
@@ -124,7 +124,7 @@ export interface Visibility {
   sun: Horizontal;
   /** Angle fins al Sol (graus) */
   sunSeparation: number;
-  /** Magnitud aparent (només planetes, Lluna i Sol) */
+  /** Magnitud aparent (quan es coneix) */
   magnitude?: number;
   daylight: 'dia' | 'crepuscle' | 'nit';
   /** Missatges per a l'usuari, en ordre d'importància */
@@ -133,7 +133,7 @@ export interface Visibility {
   danger: boolean;
 }
 
-export function visibilityOf(b: BodyInfo, date: Date, place: Place): Visibility | null {
+export function visibilityOf(b: SkyTarget, date: Date, place: Place): Visibility | null {
   const target = skyTargetOf(b);
   const pos = horizontalOf(target, date, place);
   if (!pos) return null;
@@ -160,7 +160,7 @@ export function visibilityOf(b: BodyInfo, date: Date, place: Place): Visibility 
   }
   if (target !== b) notes.push(`${b.name} és massa petit per veure’l sol: et guiem fins ${toBody(target)}, al seu costat.`);
   const top = maxAltitude(target, place);
-  if (top !== undefined && top < 1) notes.push('Des d’aquí no surt mai per sobre de l’horitzó: només es veu des de més al sud.');
+  if (top !== undefined && top < -1) notes.push('Des d’aquí no surt mai per sobre de l’horitzó.');
   else if (pos.alt < 0) notes.push('Ara és sota l’horitzó: no es pot veure.');
   else if (pos.alt < 8) notes.push('És molt baix, a prop de l’horitzó: busca un lloc sense edificis ni muntanyes.');
 
@@ -176,8 +176,8 @@ export function visibilityOf(b: BodyInfo, date: Date, place: Place): Visibility 
       } else if (target.constel) {
         notes.push('T’indiquem el centre de la figura: busca-hi les estrelles més brillants i compara-les amb el dibuix de la fitxa.');
         if (daylight === 'crepuscle') notes.push('Espera que sigui ben fosc.');
-      } else if (target.sky && daylight !== 'nit' && daylight !== 'crepuscle') {
-        notes.push('És de dia: no es veurà fins que es faci fosc.');
+      } else if (target.kind === 'estel' && magnitude >= 4) {
+        notes.push('És un estel feble. Busca un cel fosc, lluny dels llums, o fes servir prismàtics.');
       } else if (target.sky && target.sky.eye !== 'ull nu') {
         notes.push(target.sky.eye === 'cel fosc'
           ? 'Es veu a ull nu com una taca borrosa, però només des d’un lloc fosc, lluny dels llums de ciutat.'
@@ -187,11 +187,15 @@ export function visibilityOf(b: BodyInfo, date: Date, place: Place): Visibility 
         notes.push(magnitude < -3.5 ? 'És de dia: és difícil però possible de veure si saps on mirar.' : 'És de dia: no es veurà fins que es faci fosc.');
       } else if (magnitude < 1) {
         notes.push('Molt brillant: es veu fàcilment a ull nu.');
+      } else if (target.kind === 'planeta' && magnitude >= 5.5) {
+        notes.push('És un planeta feble. Et poden caldre prismàtics o un telescopi.');
       } else if (magnitude < 6) {
         notes.push('Visible a ull nu des d’un lloc fosc.');
       } else {
         notes.push('Massa feble per veure’l a ull nu: necessitaràs un telescopi.');
       }
+    } else if (target.kind === 'cometa') {
+      notes.push('La marca indica la posició calculada del cometa. La brillantor és incerta i pot ser massa feble per veure’l.');
     } else {
       notes.push('Segurament necessitaràs prismàtics o un telescopi per veure’l.');
       if (daylight !== 'nit') notes.push('Espera que sigui ben fosc.');
@@ -201,7 +205,7 @@ export function visibilityOf(b: BodyInfo, date: Date, place: Place): Visibility 
 }
 
 /** Propera sortida per l'horitzó en les pròximes 48 h (cerca per passos + bisecció), o null. */
-export function nextRise(b: BodyInfo, from: Date, place: Place): Date | null {
+export function nextRise(b: SkyTarget, from: Date, place: Place): Date | null {
   // L'ISS passa en pocs minuts: es busca la propera vegada que es podrà veure
   if (b.id === ISS_ID) return nextIssSighting(place, from)?.start ?? null;
   const STEP = 10 * 60_000;

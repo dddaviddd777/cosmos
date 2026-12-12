@@ -33,7 +33,7 @@ export function HelpDialog({ welcome, onClose }: Props) {
         <ul className="help__list">
           <li><span><Icon name="list" /></span><div><strong>Explora</strong> tots els cossos en una llista: planetes, planetes nans, llunes, asteroides, cometes, i també estrelles, galàxies i constel·lacions que es veuen sense telescopi. Pots cercar-los, filtrar-los i ordenar-los.</div></li>
           <li><span><Icon name="eye" /></span><div><strong>Toca’n un</strong> per veure’n la fitxa: on és ara mateix, quant tarda la seva llum a arribar-te, com és comparat amb la Terra i un resum de la Viquipèdia.</div></li>
-          <li><span><Icon name="telescope" /></span><div><strong>Troba’l al cel:</strong> el mòbil et guia amb la càmera fins al cos al cel real.</div></li>
+          <li><span><Icon name="telescope" /></span><div><strong>Troba’l al cel:</strong> el mòbil et guia amb la càmera. A «Aquesta nit», obre «Identifica el cel amb la càmera» per mirar lliurement i toca un punt o un nom.</div></li>
           <li><span><Icon name="orbit" /></span><div><strong>Mapa:</strong> el sistema solar en 3D, on pots viatjar endavant i enrere en el temps.</div></li>
           <li><span><Icon name="moon" /></span><div><strong>Mode nocturn:</strong> si ets a fora mirant estrelles, posa la pantalla en vermell per no enlluernar-te.</div></li>
         </ul>
@@ -52,12 +52,19 @@ export function HelpDialog({ welcome, onClose }: Props) {
         </details>
 
         <details className="help__more">
+          <summary>Com puc fer coincidir les marques amb les estrelles?</summary>
+          <p>Comprova la ubicació. A «Cerca», tria la Lluna o una estrella que reconeguis. Centra-la al cercle i prem «Calibra» i «Ja el tinc al centre». Si només es desvien les marques de les vores, ajusta el camp de visió.</p>
+          <p>«Capes» et permet mostrar fins a 8.849 estels entre els dos hemisferis. El visor calcula posicions amb l’hora i els sensors del mòbil. Els núvols, els llums o els edificis poden amagar els astres que hi ha marcats.</p>
+        </details>
+
+        <details className="help__more">
           <summary>D’on surten les dades?</summary>
           <ul>
             <li>Posicions del Sol, la Lluna i els planetes: <a href="https://github.com/cosinekitty/astronomy" target="_blank" rel="noopener noreferrer">Astronomy Engine</a>, amb una precisió d’uns segons d’arc.</li>
             <li>Òrbites d’asteroides, cometes i planetes nans: <a href="https://ssd.jpl.nasa.gov/horizons/" target="_blank" rel="noopener noreferrer">NASA/JPL Horizons</a> i la base de dades de cossos petits del JPL.</li>
             <li>Òrbita de l’Estació Espacial: <a href="https://celestrak.org/" target="_blank" rel="noopener noreferrer">CelesTrak</a>, calculada amb <a href="https://github.com/shashwatak/satellite-js" target="_blank" rel="noopener noreferrer">satellite.js</a> (SGP4).</li>
             <li>Textures dels planetes del mapa 3D: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope</a>, sota llicència CC BY 4.0 (a partir d’imatges de la NASA).</li>
+            <li>Estrelles del visor a partir del <a href="https://github.com/astronexus/HYG-Database/tree/main/hyg" target="_blank" rel="noopener noreferrer">catàleg HYG 4.1 de David Nash</a> (Astronexus). Selecció per magnitud, coordenades arrodonides i components agrupats. Dades adaptades sota <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</li>
             <li>Figures de les constel·lacions: <a href="https://github.com/ofrohn/d3-celestial" target="_blank" rel="noopener noreferrer">d3-celestial</a> (BSD-3). Previsió de núvols: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>.</li>
             <li>Textos i imatges de les fitxes: <a href="https://ca.wikipedia.org/" target="_blank" rel="noopener noreferrer">Viquipèdia</a>, sota llicència CC BY-SA.</li>
           </ul>

@@ -68,7 +68,7 @@ export type CameraStatus = 'off' | 'starting' | 'on' | 'denied' | 'unavailable';
 
 export function useCamera(active: boolean, video: RefObject<HTMLVideoElement | null>) {
   const [status, setStatus] = useState<CameraStatus>('off');
-  const [size, setSize] = useState({ w: 1920, h: 1080 });
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -78,6 +78,11 @@ export function useCamera(active: boolean, video: RefObject<HTMLVideoElement | n
     }
     let stream: MediaStream | null = null;
     let cancelled = false;
+    const v = video.current;
+    const resize = () => {
+      if (v?.videoWidth && v.videoHeight) setSize({ w: v.videoWidth, h: v.videoHeight });
+    };
+    v?.addEventListener('resize', resize);
     setStatus('starting');
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
@@ -87,17 +92,26 @@ export function useCamera(active: boolean, video: RefObject<HTMLVideoElement | n
           return;
         }
         stream = s;
-        const v = video.current;
-        if (v) {
-          v.srcObject = s;
-          await v.play().catch(() => undefined);
-          setSize({ w: v.videoWidth || 1920, h: v.videoHeight || 1080 });
+        if (!v || s.getVideoTracks()[0]?.getSettings().facingMode === 'user') {
+          s.getTracks().forEach((t) => t.stop());
+          setStatus('unavailable');
+          return;
         }
+        v.srcObject = s;
+        await v.play();
+        if (cancelled) return;
+        resize();
         setStatus('on');
       })
-      .catch((e: DOMException) => setStatus(e.name === 'NotAllowedError' ? 'denied' : 'unavailable'));
+      .catch((e: DOMException) => {
+        stream?.getTracks().forEach((t) => t.stop());
+        if (!cancelled) setStatus(e.name === 'NotAllowedError' ? 'denied' : 'unavailable');
+      });
     return () => {
       cancelled = true;
+      v?.removeEventListener('resize', resize);
+      if (v) v.srcObject = null;
+      setSize(null);
       stream?.getTracks().forEach((t) => t.stop());
       setStatus('off');
     };
@@ -151,18 +165,20 @@ export function useOrientation(active: boolean) {
     let gotAbsoluteEvents = false;
 
     const handle = (e: DeviceOrientationEvent, fromAbsoluteEvent: boolean) => {
-      if (e.alpha == null || e.beta == null || e.gamma == null) return;
+      if (e.beta == null || e.gamma == null || !Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
       // Android (Chrome): l'esdeveniment «absolute» ja dona l'alpha respecte al nord
-      if (fromAbsoluteEvent) gotAbsoluteEvents = true;
-      else if (gotAbsoluteEvents) return;
+      if (!fromAbsoluteEvent && gotAbsoluteEvents) return;
       let alpha = e.alpha;
       let absolute = fromAbsoluteEvent || e.absolute === true;
       // iPhone: brúixola a webkitCompassHeading (graus en sentit horari des del nord)
-      const heading = (e as DeviceOrientationEvent & { webkitCompassHeading?: number }).webkitCompassHeading;
-      if (typeof heading === 'number' && heading >= 0) {
+      const ios = e as DeviceOrientationEvent & { webkitCompassHeading?: number; webkitCompassAccuracy?: number };
+      const heading = ios.webkitCompassHeading;
+      if (!absolute && typeof heading === 'number' && heading >= 0 && heading <= 360 && (ios.webkitCompassAccuracy ?? 0) >= 0) {
         alpha = 360 - heading;
         absolute = true;
       }
+      if (alpha == null || !Number.isFinite(alpha)) return;
+      if (fromAbsoluteEvent) gotAbsoluteEvents = true;
       reading.current = { alpha, beta: e.beta, gamma: e.gamma, absolute };
       setStatus((s) => (s === 'on' ? s : 'on'));
     };

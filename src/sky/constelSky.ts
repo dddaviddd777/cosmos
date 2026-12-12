@@ -17,7 +17,7 @@ export interface SkyFigure {
 const D = Math.PI / 180;
 
 /** Converteix coordenades J2000 a horitzontals amb una matriu ja calculada */
-function toHorizontal(rot: ReturnType<typeof Rotation_EQJ_HOR>, time: AstroTime, raH: number, decDeg: number): Horizontal {
+export function toHorizontal(rot: ReturnType<typeof Rotation_EQJ_HOR>, time: AstroTime, raH: number, decDeg: number): Horizontal {
   const ra = raH * 15 * D, dec = decDeg * D;
   const v = new Vector(Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec), time);
   const h = HorizonFromVector(RotateVector(rot, v), 'normal');

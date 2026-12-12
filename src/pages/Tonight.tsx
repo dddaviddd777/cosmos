@@ -42,7 +42,7 @@ const STATUS_TEXT: Record<SkyStatus, string> = {
 
 interface Props {
   now: Date;
-  onFind: (id: string) => void;
+  onFind: (id?: string) => void;
 }
 
 /** Què es pot veure al cel des d'on ets: ara mateix o quan es faci fosc. */
@@ -85,10 +85,17 @@ export function Tonight({ now, onFind }: Props) {
     </div>
   );
 
+  const openSky = (
+    <button className="btn primary tonight__finder" onClick={() => onFind()}>
+      <Icon name="telescope" /> Identifica el cel amb la càmera
+    </button>
+  );
+
   if (!place || !data) {
     return (
       <div className="pane tonight">
         <h1>Aquesta nit</h1>
+        {openSky}
         <p>Per saber què pots veure al cel, necessitem saber aproximadament on ets. La ubicació només es fa servir dins del teu dispositiu.</p>
         {location.status === 'asking' && <p className="muted">Esperant la ubicació…</p>}
         {location.status === 'denied' && <p className="muted">No tenim permís per a la ubicació: tria la ciutat més propera.</p>}
@@ -111,6 +118,7 @@ export function Tonight({ now, onFind }: Props) {
         <summary><Icon name="pin" /> {placeName} <span className="muted">· canvia</span></summary>
         {placePicker}
       </details>
+      {openSky}
 
       {!darkNow && dark && (
         <div className="chips" role="radiogroup" aria-label="Quan">

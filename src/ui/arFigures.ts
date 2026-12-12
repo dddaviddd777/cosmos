@@ -2,21 +2,12 @@
  * Dibuix de les figures de les constel·lacions sobre la imatge de la càmera (cercador).
  * Es pinta en un canvas a cada fotograma, sense passar per React.
  */
-import { project, type Mat3, type Projection } from '../sky/orientation';
+import { pointProjector, project, type Mat3, type Projection } from '../sky/orientation';
 import type { SkyFigure } from '../sky/constelSky';
 import type { BandQuad } from '../sky/milkyway';
 import type { Horizontal } from '../sky/sky';
 import type { SkyObject } from '../sky/skyObjects';
-
-/** Zona tocable d'un nom a la pantalla (per buscar aquell objecte) */
-export interface ObjectHit {
-  id: string;
-  name: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import { labelBox, type Box, type ObjectHit } from './skyLabels';
 
 export interface ArParams {
   R: Mat3;
@@ -24,9 +15,9 @@ export interface ArParams {
   focal: number;
   w: number;
   h: number;
-  /** Correcció de calibratge (graus) */
-  daz: number;
-  dalt: number;
+  top: number;
+  bottom: number;
+  target?: { name: string; proj: Projection };
   /** Constel·lació a ressaltar */
   highlight?: string;
   /** Constel·lació que ja té l'etiqueta de l'objectiu: no se'n repeteix el nom */
@@ -58,7 +49,7 @@ export function drawFigures(
   if (band.length) {
     ctx.filter = 'blur(8px)';
     for (const q of band) {
-      const pr = q.pts.map((h) => project({ az: h.az + p.daz, alt: h.alt + p.dalt }, p.R, p.screenAngle, p.focal, p.w, p.h));
+      const pr = q.pts.map((h) => project(h, p.R, p.screenAngle, p.focal, p.w, p.h));
       if (!pr.every(ok)) continue;
       ctx.fillStyle = `rgba(201, 212, 255, ${q.alpha})`;
       ctx.beginPath();
@@ -71,7 +62,7 @@ export function drawFigures(
 
   // Recorregut de l'Estació Espacial: per on passarà
   if (track.length > 1) {
-    const pr = track.map((h) => project({ az: h.az + p.daz, alt: h.alt + p.dalt }, p.R, p.screenAngle, p.focal, p.w, p.h));
+    const pr = track.map((h) => project(h, p.R, p.screenAngle, p.focal, p.w, p.h));
     ctx.save();
     ctx.setLineDash([8, 6]);
     ctx.strokeStyle = 'rgba(120, 230, 255, 0.85)';
@@ -87,10 +78,11 @@ export function drawFigures(
   }
 
   // La ressaltada, l'última: queda per sobre
+  const captions: { x: number; y: number; name: string; hi: boolean }[] = [];
   const ordered = [...figures].sort((a, b) => Number(a.body.id === p.highlight) - Number(b.body.id === p.highlight));
   for (const f of ordered) {
     const hi = f.body.id === p.highlight;
-    const proj = f.stars.map((s) => project({ az: s.az + p.daz, alt: s.alt + p.dalt }, p.R, p.screenAngle, p.focal, p.w, p.h));
+    const proj = f.stars.map((s) => project(s, p.R, p.screenAngle, p.focal, p.w, p.h));
     if (!proj.some((q) => q.onScreen)) continue;
 
     ctx.strokeStyle = hi ? 'rgba(255, 201, 74, 0.95)' : 'rgba(170, 190, 255, 0.5)';
@@ -105,89 +97,90 @@ export function drawFigures(
     }
     ctx.stroke();
 
-    ctx.fillStyle = hi ? '#fff6dc' : 'rgba(225, 232, 255, 0.85)';
-    f.stars.forEach((s, k) => {
-      const q = proj[k];
-      if (!q.onScreen || s.alt < 0) return;
-      ctx.beginPath();
-      ctx.arc(q.x, q.y, Math.max(1.3, (hi ? 4.2 : 3.4) - 0.6 * s.mag), 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    const c = project({ az: f.center.az + p.daz, alt: f.center.alt + p.dalt }, p.R, p.screenAngle, p.focal, p.w, p.h);
+    // Els punts es dibuixen amb el catàleg per respectar el filtre de brillantor
+    // i garantir que cada marca visible es pugui tocar.
+    const c = project(f.center, p.R, p.screenAngle, p.focal, p.w, p.h);
     if (c.onScreen && f.center.alt > 0 && f.body.id !== p.noLabel) {
-      ctx.font = hi ? '700 16px system-ui, sans-serif' : 'italic 13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
-      ctx.strokeText(f.body.name, c.x, c.y);
-      ctx.fillStyle = hi ? '#ffc94a' : 'rgba(200, 212, 255, 0.9)';
-      ctx.fillText(f.body.name, c.x, c.y);
+      captions.push({ x: c.x, y: c.y, name: f.body.name, hi });
     }
   }
 
-  return drawObjects(ctx, objects, p, skipId);
+  return drawObjects(ctx, objects, p, captions, skipId);
 }
 
-/** Mida del punt segons la magnitud (com més brillant, més gros) */
-const dotR = (mag: number) => Math.min(7, Math.max(2, 4.6 - 0.9 * mag));
-
-/**
- * Els objectes brillants amb el seu nom, per sobre de tot. Es posen nom del més brillant al més feble
- * i se'n salta un si se superposaria a un altre. Retorna on és cada nom per poder-lo tocar.
- */
-function drawObjects(ctx: CanvasRenderingContext2D, objects: SkyObject[], p: ArParams, skipId?: string): ObjectHit[] {
+/** Les marques i la selecció són independents de l'espai disponible per al nom. */
+function drawObjects(
+  ctx: CanvasRenderingContext2D, objects: SkyObject[], p: ArParams,
+  captions: { x: number; y: number; name: string; hi: boolean }[], skipId?: string,
+): ObjectHit[] {
+  const projectPoint = pointProjector(p.R, p.screenAngle, p.focal, p.w, p.h);
   const hits: ObjectHit[] = [];
-  const taken: { x: number; y: number; w: number; h: number }[] = [];
-  const overlaps = (r: { x: number; y: number; w: number; h: number }) =>
-    taken.some((t) => r.x < t.x + t.w && r.x + r.w > t.x && r.y < t.y + t.h && r.y + r.h > t.y);
-
+  const bounds = { x: 4, y: p.top, w: p.w - 8, h: p.h - p.top - p.bottom };
+  const taken: Box[] = [];
+  const labels: { hit: ObjectHit; gap: number; name: string; font: string; color: string }[] = [];
+  const target = p.target;
+  if (target?.proj.onScreen) {
+    const { x, y } = target.proj;
+    taken.push({ x: x - 22, y: y - 22, w: 44, h: 44 });
+    labels.push({ hit: { x, y, id: '' }, gap: 25, name: target.name, font: '700 15px', color: '#ffc94a' });
+  }
   for (const o of objects) {
-    if (o.id && o.id === skipId) continue;
-    const q = project({ az: o.pos.az + p.daz, alt: o.pos.alt + p.dalt }, p.R, p.screenAngle, p.focal, p.w, p.h);
-    if (!q.onScreen || !ok(q)) continue;
-    const below = o.pos.alt < 0;
-    const r = dotR(o.mag);
-    ctx.globalAlpha = below ? 0.45 : 1;
+    if (o.id === skipId) continue;
+    const q = projectPoint(o.direction);
+    if (!q || q.y < bounds.y || q.y > p.h - p.bottom) continue;
+    const hit: ObjectHit = { id: o.id, ...q };
+    const sun = o.kind === 'sol', moon = o.kind === 'lluna', comet = o.kind === 'cometa';
+    const planet = o.kind === 'planeta', star = o.kind === 'estel';
+    const mag = o.mag ?? 6;
+    const near = (q.x - p.w / 2) ** 2 + (q.y - p.h / 2) ** 2 < 38 ** 2;
+    const bright = !star || mag <= 3.5;
+    const r = Math.max(1, Math.min(4.5, 3.9 - 0.47 * mag));
+    const ring = sun || moon ? 23 : bright ? r + 5 : r;
+    const color = sun ? '#ffb199' : comet ? '#79f5d2' : planet ? '#ffe2a8' : o.kind === 'iss' ? '#bff6ff' : '#e9eeff';
+    if (!sun) hits.push(hit);
 
-    // Marca: un cercle al voltant (la imatge real ja hi mostra el punt; el cercle ajuda a trobar-lo)
-    ctx.lineWidth = o.kind === 'planeta' || o.kind === 'iss' ? 2 : 1.4;
-    ctx.strokeStyle = o.kind === 'sol' ? 'rgba(255, 120, 80, 0.95)' : o.kind === 'planeta' ? o.color : o.kind === 'iss' ? '#9ff0ff' : 'rgba(225, 232, 255, 0.85)';
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, o.kind === 'lluna' || o.kind === 'sol' ? 26 : r + 5, 0, Math.PI * 2);
-    ctx.stroke();
-    if (o.kind !== 'lluna' && o.kind !== 'sol') {
-      ctx.fillStyle = o.kind === 'planeta' ? o.color : 'rgba(240, 244, 255, 0.95)';
+    if (bright) {
+      ctx.lineWidth = planet || comet ? 2 : 1.3;
+      ctx.strokeStyle = planet ? o.color : color;
+      if (comet) ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(q.x, q.y, r * 0.55, 0, Math.PI * 2);
+      ctx.arc(q.x, q.y, ring, 0, Math.PI * 2);
+      ctx.stroke();
+      if (comet) ctx.setLineDash([]);
+      taken.push({ x: q.x - ring, y: q.y - ring, w: 2 * ring, h: 2 * ring });
+    }
+    if (!moon && !sun && !comet) {
+      ctx.fillStyle = star && !bright ? 'rgba(217,229,255,0.73)' : color;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, r, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    // Nom
-    const label = o.kind === 'sol' ? '⚠️ Sol: no el miris' : below ? `${o.name} (sortint)` : o.name;
-    const bold = o.kind === 'planeta' || o.kind === 'lluna' || o.kind === 'iss' || o.mag < 0.5;
-    ctx.font = `${bold ? '700 ' : ''}${o.kind === 'planeta' || o.kind === 'iss' ? 14 : 12.5}px system-ui, sans-serif`;
-    ctx.textAlign = 'left';
-    const off = (o.kind === 'lluna' || o.kind === 'sol' ? 30 : r + 9);
-    const w = ctx.measureText(label).width;
-    const box = { x: q.x + off - 4, y: q.y - 11, w: w + 8, h: 22 };
-    if (overlaps(box)) {
-      ctx.globalAlpha = 1;
-      continue;
+    if (bright || (near && mag < 5)) {
+      const name = sun ? '⚠ No miris el Sol' : comet ? '☄ ' + o.name.replace('Cometa ', '').split('/')[0] : o.name;
+      const font = !star || mag < 1.5 ? '700 14px' : '13px';
+      labels.push({ hit, gap: ring + 2, name, font, color });
     }
+  }
+
+  // Primer l'objectiu, després els astres per brillantor i finalment les figures.
+  for (const c of captions.reverse()) {
+    labels.push({ hit: { ...c, id: '' }, gap: 2, name: c.name,
+      font: c.hi ? '700 15px' : 'italic 13px', color: c.hi ? '#ffc94a' : '#b5c3eb' });
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0,0,0,.92)';
+  for (const { hit, gap, name, color, font } of labels) {
+    ctx.font = font + ' system-ui, sans-serif';
+    const w = Math.min(bounds.w, ctx.measureText(name).width + 8);
+    const box = labelBox(hit.x, hit.y, gap, w, bounds, taken);
+    if (!box) continue;
+    hit.label = box;
     taken.push(box);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-    ctx.strokeText(label, q.x + off, q.y + 4);
-    ctx.fillStyle = o.kind === 'planeta' ? '#ffe2a8' : o.kind === 'iss' ? '#bff6ff' : o.kind === 'sol' ? '#ffb199' : '#e9eeff';
-    ctx.fillText(label, q.x + off, q.y + 4);
-    ctx.globalAlpha = 1;
-    // Zona tocable: el nom i el punt
-    if (o.id && o.kind !== 'sol') hits.push({ id: o.id, name: o.name, x: Math.min(q.x - r - 8, box.x), y: box.y - 6, w: box.x + box.w - Math.min(q.x - r - 8, box.x), h: box.h + 12 });
+    ctx.strokeText(name, box.x + 4, box.y + 11, w - 8);
+    ctx.fillStyle = color;
+    ctx.fillText(name, box.x + 4, box.y + 11, w - 8);
   }
   return hits;
-}
-
-export function clearFigures(canvas: HTMLCanvasElement | null): void {
-  canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
 }

@@ -70,7 +70,7 @@ button.active { background: #2a3a6e; border-color: #5a72c0; }
   padding: 6px 12px; min-height: 40px; cursor: pointer;
 }
 .finder__title { flex: 1; display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
-.finder__title strong { font-size: 1.1rem; }
+.finder__title strong { font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .finder__title small { color: var(--muted); font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finder__panel {
   position: relative; z-index: 3; margin: 8px 16px; padding: 14px 16px;
@@ -115,10 +115,6 @@ button.active { background: #2a3a6e; border-color: #5a72c0; }
   position: absolute; width: 44px; height: 44px; transform: translate(-50%, -50%);
   border: 3px solid var(--accent); border-radius: 50%; box-shadow: 0 0 12px rgba(255,201,74,.8);
 }
-.finder__target span {
-  position: absolute; top: 48px; left: 50%; transform: translateX(-50%); white-space: nowrap;
-  font-weight: 700; text-shadow: 0 0 4px #000, 0 0 2px #000;
-}
 .finder__arrow {
   position: absolute; left: 50%; top: 50%; font-size: 52px; color: var(--accent);
   text-shadow: 0 0 10px rgba(0,0,0,.8); transform-origin: center; line-height: 1;
@@ -127,6 +123,61 @@ button.active { background: #2a3a6e; border-color: #5a72c0; }
   /* A dalt, per no tapar el punt de mira del centre */
   position: absolute; z-index: 3; left: 50%; top: calc(72px + env(safe-area-inset-top)); transform: translateX(-50%);
   background: var(--surface); padding: 8px 14px; border-radius: 10px; text-align: center; max-width: 86%; font-size: .85rem;
+}
+/* Visor de camp. Els controls queden fora de l'àrea d'etiquetatge. */
+.tonight__finder { margin: 12px 0; }
+.finder__locate, .finder__nearest {
+  background: none; color: var(--accent); padding: 4px 0; min-height: 36px; border: 0; cursor: pointer;
+}
+.finder--camera .finder__bottom {
+  text-align: center; padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+  background: rgba(5, 8, 20, .87); border-radius: 18px 18px 0 0;
+  max-height: 38%; overflow-y: auto;
+}
+.finder--camera .finder__title small, .finder--camera .finder__coords { color: #b7c2d9; }
+.finder--camera .finder__note { font-size: .83rem; }
+.finder__hint { color: #d7dfee; }
+.finder__tools { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin: 8px 0 0; }
+.finder__tools button { padding: 6px 2px; font-size: .87rem; background: #192139; }
+.finder__tools button[aria-expanded=true] { border-color: var(--accent); }
+.finder__drawer {
+  position: absolute; z-index: 4; left: 50%; transform: translateX(-50%); bottom: 0;
+  width: min(100%, 520px); padding: 0 16px max(16px, env(safe-area-inset-bottom));
+  max-height: 48%; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 18px 18px 0 0; border: 1px solid #354264;
+  background: #0c1222; box-shadow: 0 -12px 40px #0005;
+}
+.finder__drawer-title, .finder__drawer label, .finder__search button {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  min-height: 48px; border-bottom: 1px solid var(--border);
+}
+.finder__drawer-title { position: sticky; top: 0; background: #0c1222; z-index: 1; }
+.finder__drawer input, .finder__drawer select { color-scheme: dark; accent-color: var(--accent); }
+.finder__drawer input[type=checkbox] { width: 20px; height: 20px; }
+.finder__drawer input[type=range] { width: 48%; }
+.finder__drawer button, .finder__drawer select, .finder__search input {
+  background: #192139; border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; min-height: 42px; cursor: pointer;
+}
+.finder__drawer button.primary { background: var(--accent); font-weight: 650; color: #1a1405; margin: 8px 0; }
+.finder__drawer select { padding: 5px; max-width: 70%; }
+.finder__drawer p { color: #c1cce1; line-height: 1.45; font-size: .91rem; }
+.finder__drawer-title button { background: none; border: none; width: 44px; }
+.finder__search input { width: 100%; margin-top: 12px; cursor: text; }
+.finder__search button {
+  width: 100%; text-align: left; background: none; border-width: 0 0 1px; border-radius: 0; padding: 6px 0;
+}
+.finder__search button span { color: #b7c2d9; font-size: .82rem; }
+@media (max-height: 510px) {
+  .finder--camera .finder__top { padding: 4px 12px; }
+  .finder--camera .finder__bottom { padding: 4px 8px; max-height: 33%; }
+  .finder--camera .finder__coords { display: none; }
+  .finder--camera .finder__bottom p { font-size: .8rem; margin: 0; }
+  .finder__tools { margin: 4px 0 0; }
+  .finder__drawer { max-height: 80%; }
+  .finder__drawer--align { left: auto; right: 0; transform: none; width: 43%; max-height: 100%; }
+  .finder__drawer--align label { flex-wrap: wrap; }
+  .finder__drawer--align input[type=range] { width: 100%; }
 }
 .skymap { width: min(100%, 420px); height: auto; display: block; }
 .skymap__card { fill: var(--accent); font-size: 10px; font-weight: 700; text-anchor: middle; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { angleDiff, cameraDirection, focalForCover, project, rotationFromEuler } from './orientation';
+import { alignCamera, angleDiff, cameraDirection, enuFromHorizontal, focalForCover, pointProjector, project, rotationFromEuler } from './orientation';
 
 const W = 400;
 const H = 800;
@@ -77,5 +77,37 @@ describe('focal del vídeo', () => {
     const f = focalForCover(1920, 1080, 400, 800, 65);
     // escala = 800/1080; focal del vídeo = 960 / tan(32,5°)
     expect(f).toBeCloseTo((960 / Math.tan((32.5 * Math.PI) / 180)) * (800 / 1080), 6);
+  });
+});
+
+describe('calibratge i projecció del catàleg sobre el vídeo', () => {
+  it('corregeix una desviació que creua el nord i manté el centre amb el mòbil inclinat', () => {
+    const raw = rotationFromEuler(357, 127, 14);
+    const cam = cameraDirection(raw);
+    const ref = { az: 358, alt: 42 };
+    const R = alignCamera(raw, angleDiff(cam.az, ref.az), cam.alt - ref.alt);
+    const center = cameraDirection(R);
+    expect(center.az).toBeCloseTo(ref.az, 6);
+    expect(center.alt).toBeCloseTo(ref.alt, 6);
+    expect(project(ref, R, 270, F, H, W).offAngle).toBeLessThan(0.00001);
+  });
+
+  it('projecta les estrelles exactament com l’objectiu en les quatre rotacions', () => {
+    for (const angle of [0, 90, 180, 270]) {
+      const [w, h] = angle % 180 ? [H, W] : [W, H];
+      const R = alignCamera(rotationFromEuler(8, 135, 9), 3, 5);
+      const screen = pointProjector(R, angle, F, w, h);
+      for (let alt = 0; alt <= 90; alt += 10) {
+        for (let az = 0; az < 360; az += 15) {
+          const ref = project({ az, alt }, R, angle, F, w, h);
+          const p = screen(enuFromHorizontal({ az, alt }));
+          expect(!!p).toBe(ref.onScreen);
+          if (p) {
+            expect(p.x).toBeCloseTo(ref.x, 6);
+            expect(p.y).toBeCloseTo(ref.y, 6);
+          }
+        }
+      }
+    }
   });
 });

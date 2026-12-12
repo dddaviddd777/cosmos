@@ -1,64 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { toBody, withArticle, WithArticle, type BodyInfo } from '../astro/bodies';
-import {
-  angleDiff, cameraDirection, focalForCover, project, rotationFromEuler, type Mat3, type Projection,
-} from '../sky/orientation';
-import {
-  PLACE_PRESETS, requestOrientationPermission, screenAngle, useCamera, useLocation, useOrientation,
-} from '../sky/hooks';
-import { cardinal, towardsCardinal, horizontalOf, nextRise, skyTargetOf, visibilityOf, type Horizontal } from '../sky/sky';
+import { toBody, withArticle, type SkyTarget } from '../astro/bodies';
+import { angleDiff } from '../sky/orientation';
+import { PLACE_PRESETS, requestOrientationPermission, useLocation } from '../sky/hooks';
+import { cardinal, towardsCardinal, horizontalOf, nextRise, skyTargetOf, visibilityOf } from '../sky/sky';
+import { cameraTarget } from '../sky/skyObjects';
 import { SkyMap } from './SkyMap';
-import { clearFigures, drawFigures, type ObjectHit } from './arFigures';
-import { skyObjects, type SkyObject } from '../sky/skyObjects';
-import { ISS_ID, nextIssSighting, passTrack } from '../sky/iss';
+import { FinderSearch } from './FinderSearch';
+import { pickObject } from './skyLabels';
 import { useStoredFlag } from './prefs';
-import { constellationsInSky, type SkyFigure } from '../sky/constelSky';
-import { bandQuads, milkyWayInSky, type BandQuad } from '../sky/milkyway';
-import { constellationByOf } from '../astro/constellations';
 import { useDialog } from './useDialog';
+import { useSkyView, type Calibration } from './useSkyView';
 
 interface Props {
-  body: BodyInfo;
+  initialBody?: SkyTarget;
   onClose: () => void;
   night: boolean;
   onNight: (on: boolean) => void;
-  /** Tocar el nom d'un altre objecte a la càmera: passa a buscar aquell */
-  onSwitch?: (id: string) => void;
 }
 
-/** Camp de visió típic de la càmera principal d'un mòbil, en el costat llarg */
-const CAMERA_FOV_DEG = 65;
 const CENTERED_DEG = 3;
 const CALIB_KEY = 'cosmos.calibration';
+const FOV_KEY = 'cosmos.camera.fov';
+const MAG_KEY = 'cosmos.camera.mag';
 
-interface Calibration {
-  daz: number;
-  dalt: number;
-}
-
-function loadCalibration(): Calibration {
+function loadCalibration(): Calibration | null {
   try {
-    return JSON.parse(sessionStorage.getItem(CALIB_KEY) ?? 'null') ?? { daz: 0, dalt: 0 };
+    const c = JSON.parse(sessionStorage.getItem(CALIB_KEY) ?? 'null');
+    return c?.absolute && Number.isFinite(c.daz) && Number.isFinite(c.dalt) ? c : null;
   } catch {
-    return { daz: 0, dalt: 0 };
+    return null;
   }
 }
 
-/** Suavitza la matriu de rotació (filtre exponencial + reortonormalització) per evitar tremolors. */
-function smoothInto(prev: Mat3 | null, next: Mat3, k = 0.25): Mat3 {
-  if (!prev) return next;
-  const m = prev.map((v, i) => v + (next[i] - v) * k) as Mat3;
-  // Gram-Schmidt sobre les columnes
-  const c0 = [m[0], m[3], m[6]];
-  const n0 = Math.hypot(...c0);
-  const a = c0.map((v) => v / n0);
-  const c1 = [m[1], m[4], m[7]];
-  const d = a[0] * c1[0] + a[1] * c1[1] + a[2] * c1[2];
-  const b0 = c1.map((v, i) => v - d * a[i]);
-  const n1 = Math.hypot(...b0);
-  const b = b0.map((v) => v / n1);
-  const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  return [a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2]];
+function loadFov(): number {
+  try {
+    const f = Number(localStorage.getItem(FOV_KEY));
+    if (f >= 40 && f <= 100) return f;
+  } catch { /* sense emmagatzematge */ }
+  return 65;
 }
 
 const fmtTime = (d: Date) => d.toLocaleTimeString('ca', { hour: '2-digit', minute: '2-digit' });
@@ -73,14 +52,26 @@ function dayLabel(d: Date, now: Date): string {
   return days <= 0 ? 'avui' : days === 1 ? 'demà' : 'demà passat';
 }
 
-export function SkyFinder({ body, onClose, night, onNight, onSwitch }: Props) {
+export function SkyFinder({ initialBody, onClose, night, onNight }: Props) {
   const dialog = useDialog<HTMLDivElement>(onClose);
-  const target = skyTargetOf(body);
+  const [body, setBody] = useState(initialBody);
+  const target = body && skyTargetOf(body);
+  const [panel, setPanel] = useState<'search' | 'layers' | 'align' | null>(null);
+  const [showCst, setShowCst] = useStoredFlag('cosmos.skymap.constellations', true);
+  const [showComets, setShowComets] = useStoredFlag('cosmos.camera.comets', true);
+  const [maxMag, setMaxMag] = useState(() => {
+    try {
+      const m = Number(localStorage.getItem(MAG_KEY));
+      if (m === 3 || m === 6.5) return m;
+    } catch { /* sense emmagatzematge */ }
+    return 4.5;
+  });
+  const [fov, setFov] = useState(loadFov);
   const [phase, setPhase] = useState<'intro' | 'running'>('intro');
   const [mode, setMode] = useState<'camera' | 'map'>('camera');
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
-  const [calib, setCalib] = useState<Calibration>(loadCalibration);
+  const [calib, setCalib] = useState<Calibration | null>(loadCalibration);
   const location = useLocation();
   const place = location.place;
 
@@ -90,147 +81,95 @@ export function SkyFinder({ body, onClose, night, onNight, onSwitch }: Props) {
     return () => window.clearInterval(id);
   }, []);
 
-  const vis = useMemo(() => (place ? visibilityOf(body, now, place) : null), [body, now, place]);
-  const danger = vis?.danger ?? body.id === 'sun';
+  const vis = useMemo(() => (body && place ? visibilityOf(body, now, place) : null), [body, now, place]);
+  const danger = vis?.danger ?? body?.id === 'sun';
   // Propera sortida (si ara és sota l'horitzó): es recalcula com a molt un cop per minut
   const minute = Math.floor(now.getTime() / 60_000);
   const below = !!vis && vis.pos.alt < 0;
   const rise = useMemo(() => {
-    if (!place || !below) return null;
+    if (!place || !below || !target) return null;
     const time = nextRise(target, new Date(minute * 60_000), place);
     return time ? { time, az: horizontalOf(target, time, place)!.az } : null;
   }, [place, target, below, minute]);
 
-  const cameraMode = phase === 'running' && mode === 'camera' && !danger;
-  const video = useRef<HTMLVideoElement>(null);
-  const camera = useCamera(cameraMode, video);
-  const orientation = useOrientation(cameraMode);
-
-  // Sense sensors (p. ex. a l'ordinador) → mapa del cel
-  useEffect(() => {
-    if (orientation.status === 'none') {
-      setMode('map');
-      setNotice('Aquest dispositiu no té brúixola ni sensors de moviment: et mostrem el mapa del cel.');
-    }
-  }, [orientation.status]);
-
-  // Figures de les constel·lacions sobre la càmera (es recalculen un cop per minut)
-  const [showCst, setShowCst] = useStoredFlag('cosmos.skymap.constellations', true);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const figures = useMemo<SkyFigure[]>(
-    () => (cameraMode && showCst && place ? constellationsInSky(new Date(minute * 60_000), place) : []),
-    [cameraMode, showCst, place, minute],
-  );
-  const band = useMemo<BandQuad[]>(
-    () => (cameraMode && showCst && place ? bandQuads(milkyWayInSky(new Date(minute * 60_000), place)) : []),
-    [cameraMode, showCst, place, minute],
-  );
-  const highlight = target.constel ? target.id : target.sky ? constellationByOf(target.sky.constellation)?.id : undefined;
-  // Buscant l'ISS: el recorregut del pas en curs o del pròxim
-  const track = useMemo(() => {
-    if (!cameraMode || target.id !== ISS_ID || !place) return [];
-    const d = new Date(minute * 60_000);
-    const p = nextIssSighting(place, d);
-    return p ? passTrack(p, place, d).points : [];
-  }, [cameraMode, target.id, place, minute]);
-  // La resta d'objectes brillants, amb el nom, per saber què és cada punt que es veu (cada 2 s: l'ISS es mou de pressa)
-  const tick = Math.floor(now.getTime() / 2000);
-  const objects = useMemo<SkyObject[]>(
-    () => (cameraMode && place ? skyObjects(new Date(tick * 2000), place) : []),
-    [cameraMode, place, tick],
-  );
-  const hitsRef = useRef<ObjectHit[]>([]);
-  // Tot el que fa servir el bucle de dibuix, sempre al dia (també si es canvia d'objectiu tocant-ne el nom)
-  const targetId = target.id;
-  const noLabel = target.constel ? target.id : undefined;
-  const figRef = useRef({ figures, band, calib, highlight, track, objects, targetId, noLabel });
-  figRef.current = { figures, band, calib, highlight, track, objects, targetId, noLabel };
-  useEffect(() => {
-    if (!showCst) clearFigures(canvas.current);
-  }, [showCst]);
-
-  // Bucle de la vista de càmera
-  const targetRef = useRef<Horizontal | null>(null);
-  targetRef.current = vis ? { az: vis.pos.az + calib.daz, alt: vis.pos.alt + calib.dalt } : null;
-  const smoothR = useRef<Mat3 | null>(null);
-  const [view, setView] = useState<{ cam: Horizontal; proj: Projection; absolute: boolean } | null>(null);
-  useEffect(() => {
-    if (!cameraMode || orientation.status !== 'on') return;
-    let raf = 0;
-    const loop = () => {
-      const r = orientation.reading.current;
-      const tgt = targetRef.current;
-      if (r && tgt) {
-        smoothR.current = smoothInto(smoothR.current, rotationFromEuler(r.alpha, r.beta, r.gamma));
-        const R = smoothR.current;
-        const [w, h] = [window.innerWidth, window.innerHeight];
-        const f = focalForCover(camera.size.w, camera.size.h, w, h, CAMERA_FOV_DEG);
-        const sa = screenAngle();
-        setView({ cam: cameraDirection(R), proj: project(tgt, R, sa, f, w, h), absolute: r.absolute });
-        const fig = figRef.current;
-        if (canvas.current) {
-          hitsRef.current = drawFigures(canvas.current, fig.figures, {
-            R, screenAngle: sa, focal: f, w, h, daz: fig.calib.daz, dalt: fig.calib.dalt, highlight: fig.highlight,
-            noLabel: fig.noLabel,
-          }, fig.band, fig.track, fig.objects, fig.targetId);
-        }
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [cameraMode, orientation.status, orientation.reading, camera.size]);
-
-  // Vibració quan s'encerta l'objectiu
-  const centered = !!view && view.proj.offAngle < CENTERED_DEG;
+  const cameraMode = phase === 'running' && mode === 'camera' && !danger && !!place;
+  const { video, canvas, header, footer, view, sensors, camera, hits, objects } = useSkyView({
+    active: cameraMode, now, place, target, pos: vis?.pos, showCst, showComets, maxMag, calib, fov,
+  });
+  const proj = view?.proj;
+  const centered = !!proj && proj.offAngle < CENTERED_DEG && !below;
+  const nearest = view?.nearest && cameraTarget(view.nearest);
   const wasCentered = useRef(false);
   useEffect(() => {
     if (centered && !wasCentered.current) navigator.vibrate?.(80);
     if (centered) wasCentered.current = true;
-    else if (view && view.proj.offAngle > CENTERED_DEG * 2) wasCentered.current = false;
-  }, [centered, view]);
+    else if (!proj || proj.offAngle > CENTERED_DEG * 2) wasCentered.current = false;
+  }, [centered, proj]);
 
-  const saveCalib = (c: Calibration) => {
-    setCalib(c);
-    try {
-      sessionStorage.setItem(CALIB_KEY, JSON.stringify(c));
-    } catch {
-      /* sense emmagatzematge */
+  useEffect(() => {
+    if (sensors === 'none') {
+      setMode('map');
+      setNotice('No arriben dades dels sensors de moviment. Et mostrem el mapa del cel.');
     }
-  };
-  const calibrate = () => {
-    if (!view || !vis) return;
-    saveCalib({ daz: angleDiff(view.cam.az, vis.pos.az), dalt: view.cam.alt - vis.pos.alt });
-  };
+    // El nord relatiu només és vàlid mentre els sensors continuen actius.
+    if (!cameraMode) {
+      setPanel(null);
+      setCalib(c => c?.absolute ? c : null);
+    }
+  }, [sensors, cameraMode]);
+
+  function select(next?: SkyTarget) {
+    setBody(next);
+    setPanel(null);
+    setNotice(null);
+  }
+
+  function saveCalib(c: Calibration | null) {
+    setCalib(c);
+    setPanel(null);
+    try {
+      if (c?.absolute) sessionStorage.setItem(CALIB_KEY, JSON.stringify(c));
+      else sessionStorage.removeItem(CALIB_KEY);
+    } catch { /* sense emmagatzematge */ }
+  }
+
+  function calibrate() {
+    if (!view || !vis || below || danger) return;
+    saveCalib({
+      daz: angleDiff(view.raw.az, vis.pos.az), dalt: view.raw.alt - vis.pos.alt, absolute: view.absolute,
+    });
+  }
+
+  function changeFov(value: number) {
+    setFov(value);
+    try { localStorage.setItem(FOV_KEY, String(value)); } catch { /* sense emmagatzematge */ }
+  }
 
   const start = async (wantCamera: boolean) => {
     // A l'iPhone, el permís dels sensors s'ha de demanar dins d'aquest toc
     const sensorsOk = wantCamera && window.isSecureContext ? await requestOrientationPermission() : false;
-    if (!place) location.request();
+    if (!place || (phase === 'intro' && place.name === 'La teva ubicació')) location.request();
+    setNotice(null);
     if (wantCamera && !window.isSecureContext) setNotice('La càmera i la brúixola només funcionen en connexions segures (https).');
     else if (wantCamera && !sensorsOk) setNotice('Sense permís per als sensors de moviment: et mostrem el mapa del cel.');
     setMode(wantCamera && sensorsOk ? 'camera' : 'map');
     setPhase('running');
   };
 
-  // ── Guia en text ──
   let guide = '';
-  if (view && vis) {
-    const tgt = targetRef.current!;
-    const dAz = angleDiff(tgt.az, view.cam.az);
-    const dAlt = tgt.alt - view.cam.alt;
+  if (view?.aligned && vis && !below && proj) {
+    const dAz = angleDiff(vis.pos.az, view.cam.az);
+    const dAlt = vis.pos.alt - view.cam.alt;
     const parts: string[] = [];
-    if (Math.abs(dAz) > CENTERED_DEG) parts.push(dAz > 0 ? `gira a la dreta ${fmtDeg(Math.abs(dAz))}` : `gira a l’esquerra ${fmtDeg(Math.abs(dAz))}`);
-    if (Math.abs(dAlt) > CENTERED_DEG) parts.push(dAlt > 0 ? `apunta més amunt ${fmtDeg(Math.abs(dAlt))}` : `apunta més avall ${fmtDeg(Math.abs(dAlt))}`);
-    guide = centered ? `Hi és! ${WithArticle(target)} és al centre del cercle.` : parts.join(' i ');
-    guide = guide.charAt(0).toUpperCase() + guide.slice(1);
+    if (Math.abs(dAz) > CENTERED_DEG) parts.push((dAz > 0 ? 'Dreta ' : 'Esquerra ') + fmtDeg(Math.abs(dAz)));
+    if (Math.abs(dAlt) > CENTERED_DEG) parts.push((dAlt > 0 ? 'Amunt ' : 'Avall ') + fmtDeg(Math.abs(dAlt)));
+    guide = centered ? 'Al centre del visor' : parts.join(' · ') || fmtDeg(proj.offAngle) + ' del centre';
   }
 
-  const where = vis
-    ? `Mira ${towardsCardinal(vis.pos.az)} (${fmtDeg(vis.pos.az)}) i aixeca la vista ${fmtDeg(Math.max(vis.pos.alt, 0))} sobre l’horitzó.`
-    : '';
-
-  const arrowR = Math.min(window.innerWidth, window.innerHeight) * 0.3;
+  const arrowR = Math.min(window.innerWidth, window.innerHeight) * 0.26;
+  const title = body ? withArticle(body) : 'Cel lliure';
+  const unavailable = camera === 'denied' || camera === 'unavailable';
+  const coords = vis?.pos ?? view?.cam;
 
   return (
     <div
@@ -238,51 +177,48 @@ export function SkyFinder({ body, onClose, night, onNight, onSwitch }: Props) {
       className={`finder ${cameraMode ? 'finder--camera' : ''}`}
       role="dialog"
       aria-modal="true"
-      aria-label={`Troba ${withArticle(body)} al cel`}
-      onClick={(e) => {
-        // Tocar el nom d'un objecte a la càmera el converteix en el que es busca
-        if (!cameraMode || !onSwitch || (e.target as HTMLElement).closest('button, a, select, input, section, header')) return;
-        const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        const [x, y] = [e.clientX - box.left, e.clientY - box.top];
-        const hit = hitsRef.current.find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
-        if (hit && hit.id !== body.id) {
-          onSwitch(hit.id);
-          setNotice(`Ara busques: ${hit.name}`);
-        }
+      aria-label={body ? `Troba ${title} al cel` : 'Identifica el cel'}
+      onClick={e => {
+        if (!cameraMode || (e.target as HTMLElement).closest('button, a, select, input, section, header')) return;
+        if (panel) { setPanel(null); return; }
+        const box = e.currentTarget.getBoundingClientRect();
+        const hit = pickObject(hits.current, e.clientX - box.left, e.clientY - box.top);
+        if (hit) select(cameraTarget(hit.id));
       }}
     >
       {cameraMode && <video ref={video} className="finder__video" playsInline muted autoPlay />}
 
-      <header className="finder__top">
+      <header ref={header} className="finder__top">
         <button onClick={onClose} aria-label="Tanca">✕</button>
         <div className="finder__title">
-          <strong>{body.name}</strong>
+          <strong>{body?.name ?? title}</strong>
           {place && <small>{place.name ?? `${place.lat.toFixed(2)}, ${place.lon.toFixed(2)}`} · {fmtTime(now)}</small>}
         </div>
-        {phase === 'running' && !danger && (
-          <button onClick={() => setMode(mode === 'camera' ? 'map' : 'camera')}>
-            {mode === 'camera' ? '🗺 Mapa' : '📷 Càmera'}
-          </button>
+        {phase === 'running' && place && !danger && (
+          <button onClick={() => start(mode !== 'camera')}>{mode === 'camera' ? 'Mapa' : 'Càmera'}</button>
         )}
-        <button className={night ? 'active' : ''} aria-pressed={night} onClick={() => onNight(!night)} aria-label="Mode nocturn" title="Pantalla vermella per no perdre la visió nocturna">🌙</button>
+        <button className={night ? 'active' : ''} aria-pressed={night} onClick={() => onNight(!night)} aria-label="Mode nocturn">🌙</button>
       </header>
 
       {phase === 'intro' && (
         <section className="finder__panel finder__intro">
-          <h2>{danger ? `On és ${withArticle(body)} ara?` : `Troba ${withArticle(body)} al cel`}</h2>
+          <h2>{!body ? 'Què veus al cel?' : danger ? `On és ${title} ara?` : `Troba ${title} al cel`}</h2>
           {danger ? (
             <p>Per seguretat, no et guiarem amb la càmera: et mostrarem on és en un mapa del cel. Només necessitem la teva ubicació.</p>
           ) : (
           <>
-          <p>Apunta el mòbil al cel i et guiarem fins {toBody(target)}. Per fer-ho, l’app et demanarà:</p>
+          <p>Apunta el mòbil al cel {target ? `i et guiarem fins ${toBody(target)}` : 'i toca un punt o un nom per identificar-lo'}.</p>
           <ul>
-            <li>📍 <strong>La teva ubicació</strong>, per saber quin tros de cel veus.</li>
-            <li>📷 <strong>La càmera</strong>, per mostrar-te el cel a la pantalla.</li>
-            <li>🧭 <strong>Els sensors de moviment</strong>, per saber cap on apuntes.</li>
+            <li>📍 <strong>La ubicació</strong> determina quin tros de cel veus.</li>
+            <li>📷 <strong>La càmera</strong> mostra el cel a la pantalla.</li>
+            <li>🧭 <strong>Els sensors</strong> indiquen cap on apuntes.</li>
           </ul>
           </>
           )}
-          <p className="muted">Tot es calcula al teu dispositiu: no s’envia res enlloc.</p>
+          <p className="muted">Les marques es calculen amb l’hora, la ubicació i l’orientació. La imatge de la càmera es queda al mòbil.</p>
+          {place && <button className="finder__locate" onClick={location.request}>{location.status === 'asking' ? 'Actualitzant…' : 'Actualitza la ubicació'}</button>}
+          {location.status === 'denied' && place && <p>Sense permís per actualitzar la ubicació.</p>}
+          {location.status === 'unavailable' && place && <p>No s’ha pogut actualitzar la ubicació.</p>}
           {danger && <p className="finder__danger">{vis?.notes[0] ?? '⚠️ No miris mai el Sol directament.'}</p>}
           <div className="finder__buttons">
             {!danger && <button className="primary" onClick={() => start(true)}>Comença amb la càmera</button>}
@@ -308,69 +244,115 @@ export function SkyFinder({ body, onClose, night, onNight, onSwitch }: Props) {
         </section>
       )}
 
-      {phase === 'running' && place && vis && (
+      {phase === 'running' && place && (
         <>
-          {cameraMode && view && (
+          {cameraMode && (
             <div className="finder__overlay" aria-hidden="true">
               <canvas ref={canvas} className="finder__figures" />
               <div className={`finder__cross ${centered ? 'finder__cross--hit' : ''}`} />
-              {view.proj.onScreen ? (
-                <div className="finder__target" style={{ left: view.proj.x, top: view.proj.y }}>
-                  <span>{target.name}</span>
-                </div>
+              {proj && !below && (proj.onScreen ? (
+                <div className="finder__target" style={{ left: proj.x, top: proj.y }} />
               ) : (
                 <div
                   className="finder__arrow"
-                  style={{ transform: `translate(-50%, -50%) rotate(${view.proj.arrowDeg}deg) translateX(${arrowR}px)` }}
-                >
-                  ➜
-                </div>
-              )}
+                  style={{ transform: `translate(-50%, -50%) rotate(${proj.arrowDeg}deg) translateX(${arrowR}px)` }}
+                >➜</div>
+              ))}
             </div>
           )}
-          {cameraMode && orientation.status === 'waiting' && <div className="finder__center-msg">Esperant els sensors…</div>}
-          {cameraMode && camera.status === 'denied' && <div className="finder__center-msg">Sense permís per a la càmera: segueix les fletxes igualment.</div>}
+          {cameraMode && sensors === 'waiting' && <div className="finder__center-msg">Esperant els sensors…</div>}
+          {cameraMode && unavailable && <div className="finder__center-msg">Sense vídeo de la càmera posterior. El visor continua amb els sensors.</div>}
 
-          {mode === 'map' || danger ? (
+          {!cameraMode && (
             <section className="finder__panel finder__map">
               <SkyMap target={target} place={place} now={now} />
-              <p className="muted finder__map-help">El centre del mapa és just damunt del teu cap i la vora és l’horitzó. Aguanta’l per sobre del cap amb la «N» apuntant cap al nord: així coincideix amb el cel.</p>
+              <p className="muted finder__map-help">El centre del mapa és just damunt del teu cap i la vora és l’horitzó. Aguanta’l per sobre del cap amb la «N» apuntant cap al nord.</p>
             </section>
-          ) : null}
+          )}
 
-          <section className="finder__bottom">
+          <section className="finder__bottom" ref={footer}>
             {notice && <p className="finder__notice">{notice}</p>}
-            {vis.notes.map((n) => (
-              <p key={n} className={n.startsWith('⚠️') ? 'finder__danger' : ''}>{n}</p>
+            {place.name === 'La teva ubicació' && (location.status === 'denied' || location.status === 'unavailable') && (
+              <p className="finder__notice">Fem servir l’última ubicació desada. <button className="finder__locate" onClick={location.request}>Actualitza-la</button></p>
+            )}
+            {body && !vis && <p>No tenim la posició actual d’aquest objecte.</p>}
+            {cameraMode && view && !view.aligned && (
+              <p className="finder__notice">Sense nord de referència. {target && !below ? 'Centra l’astre que coneixes i prem «Calibra».' : 'Prem «Cerca» i tria un astre que reconeguis per calibrar el visor.'}</p>
+            )}
+            {cameraMode && !body && view?.aligned && (
+              nearest ? <button className="finder__nearest" onClick={() => select(nearest)}>A prop del centre · <strong>{nearest.name}</strong> ›</button>
+                : <p className="finder__hint">Toca un punt o un nom per identificar-lo</p>
+            )}
+            {cameraMode && guide && <p className={`finder__guide ${centered ? 'finder__guide--hit' : ''}`}>{guide}</p>}
+            {!cameraMode && vis && !below && !danger && (
+              <p className="finder__guide">Mira {towardsCardinal(vis.pos.az)} i aixeca la vista {fmtDeg(vis.pos.alt)} sobre l’horitzó.</p>
+            )}
+            {vis?.notes.map(n => (
+              <p key={n} className={n.startsWith('⚠️') ? 'finder__danger' : 'finder__note'}>{n}</p>
             ))}
             {rise && (
-              <p>
-                Sortirà {dayLabel(rise.time, now)} a les <strong>{fmtTime(rise.time)}</strong>,
-                {' '}per l’horitzó {cardinal(rise.az)} ({fmtDeg(rise.az)}).
+              <p>Sortirà {dayLabel(rise.time, now)} a les <strong>{fmtTime(rise.time)}</strong>, per l’horitzó {cardinal(rise.az)} ({fmtDeg(rise.az)}).</p>
+            )}
+            {coords && (vis || view?.aligned) && (
+              <p className="muted finder__coords">
+                {cardinal(coords.az)} · Azimut {fmtDeg(coords.az)} · Altura {fmtDeg(coords.alt)}
+                {vis?.magnitude !== undefined && ` · Mag. ${vis.magnitude.toLocaleString('ca', { maximumFractionDigits: 2 })}`}
               </p>
             )}
-            {cameraMode && view ? (
-              <>
-                <p className={`finder__guide ${centered ? 'finder__guide--hit' : ''}`}>{guide}</p>
-                {!view.absolute && <p className="finder__notice">La brúixola no està disponible: quan tinguis {withArticle(target)} al centre de la pantalla, prem «Calibra».</p>}
-                <div className="finder__buttons">
-                  <button onClick={calibrate} title="Si veus l’objecte al centre de la pantalla però la marca no hi coincideix">🎯 Calibra: ja el tinc al centre</button>
-                  {(calib.daz !== 0 || calib.dalt !== 0) && <button onClick={() => saveCalib({ daz: 0, dalt: 0 })}>Restableix</button>}
-                  <button className={showCst ? 'active' : ''} aria-pressed={showCst} onClick={() => setShowCst(!showCst)} title="Dibuixa les figures de les constel·lacions sobre el cel">
-                    ✦ Constel·lacions
-                  </button>
-                </div>
-                {onSwitch && objects.length > 0 && <p className="muted finder__tip">Toca el nom d’un altre planeta o estrella per buscar-lo.</p>}
-              </>
-            ) : (
-              vis.pos.alt >= 0 && <p className="finder__guide">{where}</p>
+            {cameraMode && (
+              <div className="finder__buttons finder__tools">
+                <button aria-expanded={panel === 'search'} onClick={() => setPanel(panel === 'search' ? null : 'search')}>Cerca</button>
+                <button aria-expanded={panel === 'layers'} onClick={() => setPanel(panel === 'layers' ? null : 'layers')}>Capes</button>
+                <button aria-expanded={panel === 'align'} onClick={() => setPanel(panel === 'align' ? null : 'align')}>Calibra</button>
+                {body && <button onClick={() => select()}>Cel lliure</button>}
+              </div>
             )}
-            <p className="muted finder__coords">
-              Azimut {fmtDeg(vis.pos.az)} ({cardinal(vis.pos.az)}) · Altura {fmtDeg(vis.pos.alt)}
-              {vis.magnitude !== undefined && ` · Magnitud ${vis.magnitude.toLocaleString('ca', { maximumFractionDigits: 1 })}`}
-              {' · '}Un puny amb el braç estès tapa uns 10°.
-            </p>
+            {!cameraMode && body && <div className="finder__buttons"><button onClick={() => select()}>Cel lliure</button></div>}
           </section>
+
+          {cameraMode && panel && (
+            <section className={`finder__drawer finder__drawer--${panel}`}>
+              <div className="finder__drawer-title">
+                <strong>{panel === 'layers' ? 'Capes del cel' : panel === 'align' ? 'Alinea les marques' : 'Cerca un astre'}</strong>
+                <button onClick={() => setPanel(null)} aria-label="Tanca el panell">✕</button>
+              </div>
+              {panel === 'search' && <FinderSearch objects={objects} now={now} place={place} select={select} />}
+              {panel === 'layers' && (
+                <>
+                  <label>Estrelles
+                    <select aria-label="Estrelles" value={maxMag} onChange={e => {
+                      setMaxMag(Number(e.target.value));
+                      try { localStorage.setItem(MAG_KEY, e.target.value); } catch { /* sense emmagatzematge */ }
+                    }}>
+                      <option value="3">Més brillants · mag. 3</option>
+                      <option value="4.5">Habituals · mag. 4,5</option>
+                      <option value="6.5">Totes · mag. 6,5</option>
+                    </select>
+                  </label>
+                  <label>Constel·lacions i Via Làctia <input type="checkbox" checked={showCst} onChange={e => setShowCst(e.target.checked)} /></label>
+                  <label>Cometes <input type="checkbox" checked={showComets} onChange={e => setShowComets(e.target.checked)} /></label>
+                  <p>Els cercles discontinus indiquen la posició prevista dels cometes. Poden ser massa febles per veure’ls.</p>
+                </>
+              )}
+              {panel === 'align' && (
+                <>
+                  {target && vis && !below && view ? (
+                    <>
+                      <p>Centra {withArticle(target)} al cercle. Quan hi coincideixi, fixa la posició.</p>
+                      <button className="primary" onClick={calibrate}>Ja el tinc al centre</button>
+                    </>
+                  ) : (
+                    <button className="primary" onClick={() => setPanel('search')}>Tria un astre conegut</button>
+                  )}
+                  <label>Camp de visió · {fov}°
+                    <input type="range" min="40" max="100" step="1" value={fov} onChange={e => changeFov(Number(e.target.value))} />
+                  </label>
+                  <p>Si el centre coincideix però les marques dels costats queden massa separades, augmenta l’angle. Si queden massa juntes, redueix-lo.</p>
+                  {(calib || fov !== 65) && <button onClick={() => { changeFov(65); saveCalib(null); }}>Restableix el calibratge</button>}
+                </>
+              )}
+            </section>
+          )}
         </>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { bodyById } from './astro/bodies';
+import { bodyById, type BodyInfo } from './astro/bodies';
 import { BodyPage } from './pages/BodyPage';
 import { Explore, INITIAL_EXPLORE, type ExploreState } from './pages/Explore';
 import { initialMapState, MapPage, sceneIdFor, type MapState } from './pages/MapPage';
@@ -39,8 +39,9 @@ export default function App() {
   const [night, setNight] = useNightMode();
   const [welcomed, setWelcomed] = useStoredFlag('cosmos.welcomed', false);
   const [helpOpen, setHelpOpen] = useState(() => !welcomed);
-  /** Cos que s'està buscant al cel (pantalla «Troba'l al cel») */
-  const [finderId, setFinderId] = useState<string | null>(null);
+  /** Sense cos seleccionat, el visor s'obre en mode lliure. */
+  const [finder, setFinder] = useState<{ body?: BodyInfo } | null>(null);
+  const openFinder = (id?: string) => setFinder({ body: id ? bodyById(id) : undefined });
   const [explore, setExplore] = useState<ExploreState>(INITIAL_EXPLORE);
   const listScroll = useRef(0);
   const [map, setMap] = useState<MapState>(initialMapState);
@@ -108,9 +109,9 @@ export default function App() {
       <main className="main">
         {route.tab === 'explora' && (
           <div className={`explore-layout ${body ? 'explore-layout--detail' : ''}`}>
-            <Explore state={explore} onChange={setExplore} now={now} selectedId={body?.id} onFind={setFinderId} scrollRef={listScroll} />
+            <Explore state={explore} onChange={setExplore} now={now} selectedId={body?.id} onFind={openFinder} scrollRef={listScroll} />
             {body ? (
-              <BodyPage body={body} now={now} onFind={setFinderId} onShowOnMap={showOnMap} />
+              <BodyPage body={body} now={now} onFind={openFinder} onShowOnMap={showOnMap} />
             ) : (
               <div className="pane explore-intro">
                 <h1>El sistema solar, ara mateix</h1>
@@ -128,11 +129,11 @@ export default function App() {
             )}
           </div>
         )}
-        {route.tab === 'nit' && (route.id === 'esdeveniments' ? <Events now={now} /> : <Tonight now={now} onFind={setFinderId} />)}
+        {route.tab === 'nit' && (route.id === 'esdeveniments' ? <Events now={now} /> : <Tonight now={now} onFind={openFinder} />)}
         {route.tab === 'entendre' && <Understand now={now} section={route.id} />}
         {mapUsed && (
           <div className="map-host" hidden={!onMap}>
-            <MapPage state={map} setState={setMap} paused={!onMap || !!finderId} />
+            <MapPage state={map} setState={setMap} paused={!onMap || !!finder} />
           </div>
         )}
       </main>
@@ -146,9 +147,9 @@ export default function App() {
         ))}
       </nav>
 
-      {finderId && bodyById(finderId) && (
+      {finder && (
         <Suspense fallback={<div className="finder finder--loading" role="status"><span className="spinner" aria-hidden="true" /> Preparant el cel…</div>}>
-          <SkyFinder body={bodyById(finderId)!} onClose={() => setFinderId(null)} night={night} onNight={setNight} onSwitch={setFinderId} />
+          <SkyFinder initialBody={finder.body} onClose={() => setFinder(null)} night={night} onNight={setNight} />
         </Suspense>
       )}
 

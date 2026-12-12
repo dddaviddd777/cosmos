@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { BODIES, type BodyInfo } from '../astro/bodies';
+import { BODIES, type SkyTarget } from '../astro/bodies';
 import { constellationByOf } from '../astro/constellations';
 import { hrefFor } from '../router';
 import { constellationsInSky } from '../sky/constelSky';
@@ -11,7 +11,7 @@ import type { PassTrack } from '../sky/iss';
 
 interface Props {
   /** Objecte a ressaltar (opcional: sense, és un mapa general del cel) */
-  target?: BodyInfo;
+  target?: SkyTarget;
   place: Place;
   now: Date;
   /** Els noms de les constel·lacions porten a la seva fitxa */
@@ -50,7 +50,7 @@ export function SkyMap({ target, place, now, links = false }: Props) {
 
   const items = useMemo(() => {
     const d = new Date(minute * 60_000);
-    const list: { b: BodyInfo; h: Horizontal }[] = BODIES.filter((b) => b.id !== 'earth').map((b) => ({ b, h: horizontalOf(b, d, place)! }));
+    const list: { b: SkyTarget; h: Horizontal }[] = BODIES.filter((b) => b.id !== 'earth').map((b) => ({ b, h: horizontalOf(b, d, place)! }));
     if (target && !list.some((i) => i.b.id === target.id)) {
       const h = horizontalOf(target, d, place);
       if (h) list.push({ b: target, h });

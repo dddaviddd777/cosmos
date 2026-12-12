@@ -13,6 +13,22 @@ npm test         # tests del motor astronòmic
 npm run build    # versió de producció a dist/ (es pot publicar a qualsevol hosting estàtic amb HTTPS)
 ```
 
+## Identificació d’astres amb la càmera
+
+A **Aquesta nit → Identifica el cel amb la càmera**, tria «Comença amb la càmera». També pots obrir el visor des de la fitxa d’un cos.
+
+- En mode **Cel lliure**, toca un punt o un nom per seguir-lo. El cercle central indica l’astre més proper al centre. Amb **Cerca** pots triar estrelles, cometes i planetes pel nom i buscar estrelles pel número HIP o HR quan no hi ha HIP.
+- A **Capes** pots triar les estrelles fins a magnitud 3, 4,5 (inicial) o 6,5. Es dibuixen els punts sobre l’horitzó que entren al camp del visor i es prioritzen els noms més brillants. Els cercles discontinus marquen les posicions previstes dels sis cometes del catàleg, de brillantor desconeguda.
+- La posició es calcula a partir de l’hora, la ubicació i l’orientació del mòbil. La càmera només proporciona el fons. Si la brúixola es desvia o falta el nord absolut, tria un astre conegut, centra’l i prem **Calibra → Ja el tinc al centre**. Per ajustar l’escala als marges, modifica el camp de visió (65° inicials al costat llarg del vídeo). Sense sensors es mostra el mapa.
+- Prova al mòbil amb HTTPS, en vertical i en horitzontal. Comprova l’alineació amb un segon astre, canvia de densitat i selecciona un punt sense nom. La precisió depèn dels sensors i de l’òptica. La posició per sobre de l’horitzó no garanteix visibilitat a ull nu.
+
+### Dades d’estrelles del visor
+
+`src/data/sky-stars.json` és una adaptació del [catàleg HYG 4.1](https://github.com/astronexus/HYG-Database/tree/main/hyg) de David Nash (Astronexus).
+Tant l’original com aquest subconjunt de dades es distribueixen sota [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+Per regenerar les dades, descarrega [hygdata_v41.csv](https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv) i executa `node scripts/build-sky-stars.mjs /ruta/hygdata_v41.csv`.
+El procés exclou el Sol, tria magnituds fins a 6,5, conserva el component més brillant a menys d’un minut d’arc, arrodoneix les coordenades J2000 i abrevia les designacions de Bayer. Les 8.849 entrades inclouen les 16 estrelles amb fitxa de Cosmos, que es vinculen pel número Hipparcos.
+
 ## Dades de cossos petits
 
 Les òrbites d'asteroides, cometes i planetes nans (excepte Plutó) vénen de **NASA/JPL** i es desen a
